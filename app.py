@@ -6,12 +6,24 @@ That is the point: you will add both, lesson by lesson, in Units 2 and 3.
 """
 
 import sqlite3
+import hashlib #added for password hashing
+import os
+import datetime
 
 from flask import Flask, g, jsonify, request
+# Deleted for import hashlib 
+# from werkzeug.security import generate_password_hash
+import jwt #PyJWT library for generating and verifying JWT tokens
+
+from dotenv import load_dotenv #NEW
+load_dotenv() #New: load variables from .env file
 
 DATABASE = "recipes.db"
 
 app = Flask(__name__)
+
+JWT_SECRET = os.environ.get("JWT_SECRET")
+# app.config["PASSWORD_HASHING_METHOD"] = "pbkdf2:sha256"
 
 
 def get_db():
@@ -85,6 +97,87 @@ def create_recipe():
     ).fetchone()
     return jsonify(recipe_to_dict(row)), 201
 
+@app.post("/register")
+def register():
+    data = request.get_json(silent=True)
+    if not data or not data.get("username") or not data.get("password"):
+        return jsonify({"error": "username and password are required"}), 400
+
+    username = data["username"]
+    password = data["password"]
+
+    # Hash the password with SHA-256 and store the hex string
+    password_hash = hashlib.sha256(password.encode("utf-8")).hexdigest()
+
+    db = get_db()
+    try:
+        cur = db.execute(
+            "INSERT INTO users (username, password_hash) VALUES (?, ?)",
+            (username, password_hash),
+        )
+        db.commit()
+    except sqlite3.IntegrityError:
+        return jsonify({"error": "a user with that username already exists"}), 409
+
+    # We never return the password or hash
+    return (
+        jsonify(
+            {
+                "id": cur.lastrowid,
+                "username": username,
+            }
+        ),
+        201,
+    )
+
+@app.post("/login")
+def login():
+    data = request.get_json(silent=True) or {}
+
+    username = data.get("username")
+    password = data.get("password")
+
+    if not username or not password:
+        return jsonify({"error": "username and password are required"}), 400
+
+    db = get_db()
+    row = db.execute(
+        "SELECT id, username, password_hash FROM users WHERE username = ?",
+        (username,),
+    ).fetchone()
+
+    # If no such user, don't say which part was wrong
+    if row is None:
+        return jsonify({"error": "invalid credentials"}), 401
+
+    # Hash the submitted password the same way registration did
+    candidate_hash = hashlib.sha256(password.encode("utf-8")).hexdigest()
+
+    if candidate_hash != row["password_hash"]:
+        return jsonify({"error": "invalid credentials"}), 401
+
+    # Success: create a JWT carrying the authenticated identity
+    user_id = row["id"]
+    username = row["username"]
+
+    # Expire token in 1 hour
+    expiration = datetime.datetime.utcnow() + datetime.timedelta(hours=1)
+
+    payload = {
+        "sub": str(user_id),          # subject must be a string
+        "username": username,
+        "exp": expiration,
+    }
+
+    token = jwt.encode(payload, JWT_SECRET, algorithm="HS256")
+
+    return jsonify(
+        {
+            "id": user_id,
+            "username": username,
+            "token": token,
+        }
+    ), 200
 
 @app.patch("/recipes/<int:recipe_id>")
 def update_recipe(recipe_id):
@@ -129,4 +222,4 @@ def delete_recipe(recipe_id):
 
 
 if __name__ == "__main__":
-    app.run(debug=True)
+    app.run(debug=True, port=5001)
