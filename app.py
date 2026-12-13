@@ -9,6 +9,7 @@ import sqlite3
 import hashlib #added for password hashing
 import os
 import datetime
+import token
 
 from flask import Flask, g, jsonify, request
 # Deleted for import hashlib 
@@ -74,6 +75,21 @@ def get_recipe(recipe_id):
 
 @app.post("/recipes")
 def create_recipe():
+    auth_header = request.headers.get("Authorization", "")
+
+    if not auth_header.startswith("Bearer "):
+        return jsonify({"error": "missing or invalid Authorization header"}), 401
+
+    token = auth_header[len("Bearer "):].strip()
+
+    try:
+        decoded = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+        user_id = decoded.get("sub")
+    except jwt.ExpiredSignatureError:
+        return jsonify({"error": "token has expired, please log in again"}), 401
+    except jwt.PyJWTError:
+        return jsonify({"error": "invalid token"}), 401
+    # ↓ your existing code stays the same from here down
     data = request.get_json(silent=True)
     if not data or not data.get("title") or not data.get("ingredients"):
         return jsonify({"error": "title and ingredients are required"}), 400
@@ -96,6 +112,7 @@ def create_recipe():
         "SELECT * FROM recipes WHERE id = ?", (cur.lastrowid,)
     ).fetchone()
     return jsonify(recipe_to_dict(row)), 201
+
 
 @app.post("/register")
 def register():
@@ -161,7 +178,10 @@ def login():
     username = row["username"]
 
     # Expire token in 1 hour
-    expiration = datetime.datetime.utcnow() + datetime.timedelta(hours=1)
+    #expiration = datetime.datetime.utcnow() + datetime.timedelta(hours=1)
+
+    # Expire token in 10 seconds (for testing)
+    expiration = datetime.datetime.utcnow() + datetime.timedelta(seconds=10)
 
     payload = {
         "sub": str(user_id),          # subject must be a string
@@ -181,6 +201,21 @@ def login():
 
 @app.patch("/recipes/<int:recipe_id>")
 def update_recipe(recipe_id):
+    auth_header = request.headers.get("Authorization", "")
+
+    if not auth_header.startswith("Bearer "):
+        return jsonify({"error": "missing or invalid Authorization header"}), 401
+
+    token = auth_header[len("Bearer "):].strip()
+
+    try:
+        decoded = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+        user_id = decoded.get("sub")
+    except jwt.ExpiredSignatureError:
+        return jsonify({"error": "token has expired, please log in again"}), 401
+    except jwt.PyJWTError:
+        return jsonify({"error": "invalid token"}), 401
+
     data = request.get_json(silent=True)
     if not data:
         return jsonify({"error": "a JSON body is required"}), 400
@@ -213,6 +248,21 @@ def update_recipe(recipe_id):
 
 @app.delete("/recipes/<int:recipe_id>")
 def delete_recipe(recipe_id):
+    auth_header = request.headers.get("Authorization", "")
+
+    if not auth_header.startswith("Bearer "):
+        return jsonify({"error": "missing or invalid Authorization header"}), 401
+
+    token = auth_header[len("Bearer "):].strip()
+
+    try:
+        decoded = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+        user_id = decoded.get("sub")
+    except jwt.ExpiredSignatureError:
+        return jsonify({"error": "token has expired, please log in again"}), 401
+    except jwt.PyJWTError:
+        return jsonify({"error": "invalid token"}), 401
+
     db = get_db()
     cur = db.execute("DELETE FROM recipes WHERE id = ?", (recipe_id,))
     db.commit()
