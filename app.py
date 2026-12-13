@@ -186,7 +186,7 @@ def login():
 
     db = get_db()
     row = db.execute(
-        "SELECT id, username, password_hash FROM users WHERE username = ?",
+            "SELECT id, username, password_hash, role FROM users WHERE username = ?",
         (username,),
     ).fetchone()
 
@@ -203,6 +203,7 @@ def login():
     # Success: create a JWT carrying the authenticated identity
     user_id = row["id"]
     username = row["username"]
+    role = row["role"]
 
     # Expire token in 1 hour
     expiration = datetime.datetime.utcnow() + datetime.timedelta(hours=1)
@@ -213,6 +214,7 @@ def login():
     payload = {
         "sub": str(user_id),          # subject must be a string
         "username": username,
+        "role": role,
         "exp": expiration,
     }
 
@@ -222,6 +224,7 @@ def login():
         {
             "id": user_id,
             "username": username,
+            "role": role,
             "token": token,
         }
     ), 200
@@ -238,6 +241,7 @@ def update_recipe(recipe_id):
     try:
         decoded = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
         user_id = int(decoded.get("sub"))
+        role = decoded.get("role")
     except jwt.ExpiredSignatureError:
         return jsonify({"error": "token has expired, please log in again"}), 401
     except jwt.PyJWTError:
@@ -254,7 +258,7 @@ def update_recipe(recipe_id):
     if row is None:
         return jsonify({"error": "recipe not found"}), 404
 
-    if row["owner_id"] != user_id:
+    if row["owner_id"] != user_id and role != "admin":
         return jsonify({"error": "you do not have permission to modify this recipe"}), 403
 
     data = request.get_json(silent=True)
@@ -299,6 +303,7 @@ def delete_recipe(recipe_id):
     try:
         decoded = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
         user_id = int(decoded.get("sub"))
+        role = decoded.get("role")
     except jwt.ExpiredSignatureError:
         return jsonify({"error": "token has expired, please log in again"}), 401
     except jwt.PyJWTError:
@@ -315,9 +320,9 @@ def delete_recipe(recipe_id):
     if row is None:
         return jsonify({"error": "recipe not found"}), 404
 
-    if row["owner_id"] != user_id:
+    if row["owner_id"] != user_id and role != "admin":
         return jsonify({"error": "you do not have permission to delete this recipe"}), 403
-
+    
     #  Only the owner gets here
     cur = db.execute("DELETE FROM recipes WHERE id = ?", (recipe_id,))
     db.commit()
