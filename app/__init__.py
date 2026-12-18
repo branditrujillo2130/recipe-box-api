@@ -11,7 +11,8 @@ import os
 import datetime
 import token
 
-from flask import Flask, g, jsonify, request
+from flask import Flask, current_app, g, jsonify, request
+# Added current_app for get_db() to access config values
 # Deleted for import hashlib 
 # from werkzeug.security import generate_password_hash
 import jwt #PyJWT library for generating and verifying JWT tokens
@@ -19,13 +20,20 @@ import jwt #PyJWT library for generating and verifying JWT tokens
 from dotenv import load_dotenv #NEW
 from functools import wraps  # add this with your imports
 load_dotenv() #New: load variables from .env file
+from config import DevelopmentConfig, TestingConfig, ProductionConfig
 
 def create_app(config_name: str):
     app = Flask(__name__)
     app.config["CONFIG_NAME"] = config_name
+
+    config_map = {
+        "development": DevelopmentConfig,
+        "testing": TestingConfig,
+        "production": ProductionConfig,
+    }
+
+    app.config.from_object(config_map[config_name])
    
-    global JWT_SECRET
-    JWT_SECRET = os.environ.get("JWT_SECRET")
 
     @app.teardown_appcontext
     def close_db(exception):
@@ -76,7 +84,8 @@ def create_app(config_name: str):
         token = auth_header[len("Bearer "):].strip()
 
         try:
-            decoded = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+            secret = current_app.config["JWT_SECRET"]
+            decoded = jwt.decode(token, secret, algorithms=["HS256"])
             user_id = int(decoded.get("sub"))
         except jwt.ExpiredSignatureError:
             return jsonify({"error": "token has expired, please log in again"}), 401
@@ -185,11 +194,8 @@ def create_app(config_name: str):
         username = row["username"]
         role = row["role"]
 
-        # Expire token in 1 hour
-        expiration = datetime.datetime.utcnow() + datetime.timedelta(hours=1)
-
-        # Expire token in 10 seconds (for testing)
-        # expiration = datetime.datetime.utcnow() + datetime.timedelta(seconds=10)
+        lifetime_seconds = current_app.config["TOKEN_LIFETIME_SECONDS"]
+        expiration = datetime.datetime.utcnow() + datetime.timedelta(seconds=lifetime_seconds)
 
         payload = {
             "sub": str(user_id),          # subject must be a string
@@ -198,7 +204,8 @@ def create_app(config_name: str):
             "exp": expiration,
         }
 
-        token = jwt.encode(payload, JWT_SECRET, algorithm="HS256")
+        secret = current_app.config["JWT_SECRET"]
+        token = jwt.encode(payload, secret, algorithm="HS256")
 
         return jsonify(
             {
@@ -314,7 +321,8 @@ def token_required(f):
         token = auth_header[len("Bearer "):].strip()
 
         try:
-            decoded = jwt.decode(token, JWT_SECRET, algorithms=["HS256"])
+            secret = current_app.config["JWT_SECRET"]
+            decoded = jwt.decode(token, secret, algorithms=["HS256"])
             g.user_id = int(decoded.get("sub"))
             g.role = decoded.get("role")
         except jwt.ExpiredSignatureError:
@@ -329,7 +337,7 @@ DATABASE = "recipes.db"
 
 def get_db():
     if "db" not in g:
-        g.db = sqlite3.connect(DATABASE)
+        g.db = sqlite3.connect(current_app.config.get["DATABASE"])
         g.db.row_factory = sqlite3.Row
         g.db.execute("PRAGMA foreign_keys = ON")
     return g.db
