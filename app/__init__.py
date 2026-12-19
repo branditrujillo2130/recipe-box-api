@@ -17,6 +17,10 @@ from flask import Flask, current_app, g, jsonify, request
 # from werkzeug.security import generate_password_hash
 import jwt #PyJWT library for generating and verifying JWT tokens
 
+from app.routes.auth import auth_bp  
+from app.routes.recipes import recipes_bp  
+from app.db import get_db
+from app.services.recipes import create_recipe_service, recipe_to_dict
 from dotenv import load_dotenv #NEW
 from functools import wraps  # add this with your imports
 load_dotenv() #New: load variables from .env file
@@ -30,10 +34,11 @@ def create_app(config_name: str):
         "development": DevelopmentConfig,
         "testing": TestingConfig,
         "production": ProductionConfig,
-    }
-
+    }    
+    app.register_blueprint(auth_bp)
+    app.register_blueprint(recipes_bp)
     app.config.from_object(config_map[config_name])
-   
+    
 
     @app.teardown_appcontext
     def close_db(exception):
@@ -42,23 +47,9 @@ def create_app(config_name: str):
             db.close()
 
 
-    def recipe_to_dict(row):
-        return {
-            "id": row["id"],
-            "title": row["title"],
-            "ingredients": row["ingredients"],
-            "instructions": row["instructions"],
-            "is_public": bool(row["is_public"]),
-        }
-
     @app.get("/")
     def hello():
         return jsonify({"message": "Recipe Box API", "recipes": "/recipes"})
-
-    @app.get("/recipes")
-    def list_recipes():
-        rows = get_db().execute("SELECT * FROM recipes ORDER BY id").fetchall()
-        return jsonify([recipe_to_dict(r) for r in rows])
 
 
     @app.get("/recipes/<int:recipe_id>")
@@ -97,71 +88,24 @@ def create_app(config_name: str):
 
         return jsonify(recipe_to_dict(row))
 
-    @app.post("/recipes")
-    @token_required
+    @app.post("/recipes") #http
+    @token_required #http
     def create_recipe():
         # user_id comes from the decoded JWT in token_required
-        user_id = g.user_id
+        user_id = g.user_id #http
 
-        data = request.get_json(silent=True)
+        data = request.get_json(silent=True) #http/session boundary
         if not data or not data.get("title") or not data.get("ingredients"):
-            return jsonify({"error": "title and ingredients are required"}), 400
+            return jsonify({"error": "title and ingredients are required"}), 400 #http validation and response
 
-        db = get_db()
+        
         try:
-            cur = db.execute(
-                "INSERT INTO recipes (title, ingredients, instructions, is_public, owner_id)"
-                " VALUES (?, ?, ?, ?, ?)",
-                (
-                    data["title"],
-                    data["ingredients"],
-                    data.get("instructions", ""),
-                    1 if data.get("is_public", True) else 0,
-                    user_id,  # still from the JWT, just via g.user_id now
-                ),
-            )
-            db.commit()
+            service_result = create_recipe_service(data, user_id)  # Call the service function to handle business logic    
         except sqlite3.IntegrityError:
-            return jsonify({"error": "a recipe with that title already exists"}), 409
+            return jsonify({"error": "a recipe with that title already exists"}), 409 # HTTP: map DB error → HTTP response
 
-        row = db.execute(
-            "SELECT * FROM recipes WHERE id = ?", (cur.lastrowid,)
-        ).fetchone()
-        return jsonify(recipe_to_dict(row)), 201
+        return jsonify(service_result), 201  # HTTP: serialize + status
 
-
-    @app.post("/register")
-    def register():
-        data = request.get_json(silent=True)
-        if not data or not data.get("username") or not data.get("password"):
-            return jsonify({"error": "username and password are required"}), 400
-
-        username = data["username"]
-        password = data["password"]
-
-        # Hash the password with SHA-256 and store the hex string
-        password_hash = hashlib.sha256(password.encode("utf-8")).hexdigest()
-
-        db = get_db()
-        try:
-            cur = db.execute(
-                "INSERT INTO users (username, password_hash) VALUES (?, ?)",
-                (username, password_hash),
-            )
-            db.commit()
-        except sqlite3.IntegrityError:
-            return jsonify({"error": "a user with that username already exists"}), 409
-
-        # We never return the password or hash
-        return (
-            jsonify(
-                {
-                    "id": cur.lastrowid,
-                    "username": username,
-                }
-            ),
-            201,
-        )
 
     @app.post("/login")
     def login():
@@ -335,12 +279,6 @@ def token_required(f):
 
 DATABASE = "recipes.db"
 
-def get_db():
-    if "db" not in g:
-        g.db = sqlite3.connect(current_app.config.get["DATABASE"])
-        g.db.row_factory = sqlite3.Row
-        g.db.execute("PRAGMA foreign_keys = ON")
-    return g.db
 
 
 
